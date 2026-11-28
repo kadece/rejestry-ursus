@@ -575,3 +575,57 @@
 
   draw();
 })();
+
+/* --------------------------------------------------------------------------
+   Polska typografia: twarde spacje po sierotach (a, i, o, u, w, z, nr, ul.,
+   pl., r. …) i przed wdowami (dwa ostatnie wyrazy akapitu, nagłówka, punktu
+   listy, podpisu). Działa na całym tekście strony, także dorysowywanym
+   przy zmianie rocznika, miesiąca i wyszukiwaniu (MutationObserver).
+   -------------------------------------------------------------------------- */
+(function () {
+  'use strict';
+  var NB = '\u00a0';
+  var ORPHAN = /(^|[\s(„"\u00a0])([aiouwzAIOUWZ]) (?=\S)/g;
+  var ABBR = /(^|[\s(\u00a0])(nr|Nr|ul\.|al\.|Al\.|pl\.|os\.|ok\.|np\.|tj\.|św\.|im\.|dz\.|poz\.|art\.|ust\.|pkt|§) (?=\S)/g;
+  var UNIT = /(\d) (?=(r\.|roku|zł|tys\.|mln|m|km|m2|m²|%|dni|lat|pozycji|poz\.)(?![\wąćęłńóśźż]))/g;
+  var WIDOW_TAGS = { P: 1, LI: 1, H1: 1, H2: 1, H3: 1, H4: 1, FIGCAPTION: 1, DD: 1, BLOCKQUOTE: 1 };
+  var SKIP = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, PRE: 1, CODE: 1, INPUT: 1, OPTION: 1 };
+
+  function fix(node) {
+    var s = node.nodeValue;
+    if (!s || !/\S/.test(s)) return;
+    var t = s.replace(ORPHAN, '$1$2' + NB).replace(ORPHAN, '$1$2' + NB)
+      .replace(ABBR, '$1$2' + NB).replace(UNIT, '$1' + NB);
+    var parent = node.parentNode;
+    if (parent && WIDOW_TAGS[parent.nodeName] && parent.lastChild === node && t.split(/\s+/).length >= 4) {
+      t = t.replace(/(\S) (\S{1,14})(\s*)$/, '$1' + NB + '$2$3');
+    }
+    if (t !== s) node.nodeValue = t;
+  }
+
+  function walk(root) {
+    if (!root) return;
+    if (root.nodeType === 3) { if (!SKIP[root.parentNode && root.parentNode.nodeName]) fix(root); return; }
+    if (root.nodeType !== 1 || SKIP[root.nodeName]) return;
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        for (var p = n.parentNode; p && p !== root.parentNode; p = p.parentNode) {
+          if (SKIP[p.nodeName]) return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var list = [];
+    while (w.nextNode()) list.push(w.currentNode);
+    list.forEach(fix);
+  }
+
+  walk(document.body);
+  if (window.MutationObserver) {
+    new MutationObserver(function (records) {
+      records.forEach(function (r) {
+        for (var i = 0; i < r.addedNodes.length; i++) walk(r.addedNodes[i]);
+      });
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+})();
