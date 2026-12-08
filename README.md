@@ -184,24 +184,17 @@ i zgadzają się co do wiersza.
 
 ## Automatyczna aktualizacja
 
-### Wariant 1 — GitHub Actions (zalecany, darmowy)
+**Obecny układ (kadece/rejestry-ursus): patrz [AKTUALIZACJA.md](AKTUALIZACJA.md).**
+Komputer domowy co tydzień uruchamia `aktualizuj.py` (pobranie, kontrola
+jakości rejestr po rejestrze, push), a GitHub Actions tylko renderują
+i publikują stronę. Urząd blokuje adresy runnerów GitHuba (HTTP 403),
+więc samo GitHub Actions nie pobierze danych.
 
-Workflow `.github/workflows/update.yml` uruchamia się **1. i 15. dnia
-miesiąca o 6:00 UTC**, pobiera świeże pliki dla wszystkich roczników,
-przebudowuje stronę, commituje zmiany i publikuje na GitHub Pages.
+### Wariant 1 — GitHub Actions jako publikacja
 
-```bash
-git init && git add . && git commit -m "Wykazy Ursus"
-git remote add origin https://github.com/UZYTKOWNIK/wykazy-ursus.git
-git push -u origin main
-```
-
-Potem w repozytorium: **Settings → Pages → Source: GitHub Actions**.
-Strona będzie pod `https://UZYTKOWNIK.github.io/wykazy-ursus/`.
-
-Dwa przebiegi w miesiącu, bo urząd uzupełnia rejestry z opóźnieniem —
-jeden przebieg mógłby trwale pomijać wpisy dodane po 1. dniu.
-Częstotliwość zmienisz w linii `cron:`.
+Workflow `.github/workflows/update.yml` po każdym pushu do `data/`
+renderuje stronę z `data/*.json` i publikuje ją na GitHub Pages
+(**Settings → Pages → Source: GitHub Actions**).
 
 ### Wariant 2 — Harmonogram zadań Windows
 

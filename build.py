@@ -175,6 +175,9 @@ REGISTERS = [
 # --------------------------------------------------------------------------
 
 
+STRICT = False
+
+
 def fetch(url, timeout=90):
     req = urllib.request.Request(url, headers={
         'User-Agent': UA,
@@ -532,6 +535,8 @@ def build_data(year, offline=False):
         print('  znaleziono %d załączników na stronie' % len(atts))
     except Exception as e:
         print('  ! nie udało się pobrać strony: %s' % e)
+        if STRICT:
+            raise RuntimeError('źródło niedostępne (--strict): %s' % e)
         print('  -> korzystam z plików w raw/')
 
     registers = []
@@ -747,8 +752,27 @@ def render_only(years):
         sys.exit('\nBrak plików w data/ — uruchom pełny build.')
 
     bundle['default'] = bundle['years'][-1]
-    bundle['generated'] = dt.datetime.now().astimezone().isoformat(timespec='seconds')
+    # Data na stronie = ostatnie udane pobranie ze źródła (data/index.json),
+    # a nie chwila renderowania — inaczej render w GitHub Actions udawałby
+    # świeże dane.
+    manifest = load_manifest()
+    bundle['generated'] = (manifest.get('generated') or
+                           dt.datetime.now().astimezone().isoformat(timespec='seconds'))
     render(bundle)
+
+
+def load_manifest():
+    path = os.path.join(DATA, 'index.json')
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def same_data(a, b):
+    """Czy dwa roczniki mają tę samą treść (bez znacznika czasu)."""
+    strip = lambda d: {k: v for k, v in d.items() if k != 'generated'}
+    return strip(a) == strip(b)
 
 
 def main():
@@ -761,7 +785,12 @@ def main():
     ap.add_argument('--render-only', action='store_true',
                     help='tylko przebuduj HTML z gotowych data/wykazy-*.json '
                          '(bez pobierania i parsowania — sekundy zamiast minut)')
+    ap.add_argument('--strict', action='store_true',
+                    help='błąd, gdy strona źródłowa nie odpowiada (zamiast '
+                         'cichego użycia starych plików z raw/) — dla automatu')
     args = ap.parse_args()
+    global STRICT
+    STRICT = args.strict
 
     this_year = dt.date.today().year
     if args.years:
@@ -790,17 +819,29 @@ def main():
         try:
             data = build_data(y, offline=args.offline)
         except Exception as e:
+            if STRICT:
+                sys.exit('\n! rocznik %d: %s — przerywam (--strict)' % (y, e))
             print('  ! rocznik %d pominięty: %s' % (y, e))
             continue
 
         if not data['registers']:
+            if STRICT:
+                sys.exit('\n! rocznik %d: brak danych — przerywam (--strict)' % y)
             print('  ! brak danych — rocznik pominięty')
             continue
 
         jpath = os.path.join(DATA, 'wykazy-%d.json' % y)
-        with open(jpath, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-        print('  -> %s' % os.path.relpath(jpath, ROOT))
+        old_data = None
+        if os.path.exists(jpath):
+            with open(jpath, encoding='utf-8') as f:
+                old_data = json.load(f)
+        if old_data is not None and same_data(old_data, data):
+            data = old_data          # bez zmian: zostaw plik i jego datę
+            print('  = %s bez zmian' % os.path.relpath(jpath, ROOT))
+        else:
+            with open(jpath, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+            print('  -> %s' % os.path.relpath(jpath, ROOT))
         print('  razem: %d pozycji w %d rejestrach' % (data['total'], len(data['registers'])))
 
         bundle['years'].append(y)
@@ -816,6 +857,28 @@ def main():
 
     if not bundle['years']:
         sys.exit('\nBrak danych — przerywam.')
+
+    # Build przyrostowy (np. --years 2025,2026): pozostałe roczniki bierzemy
+    # z data/, żeby manifest i strona dalej obejmowały wszystkie lata.
+    built = set(bundle['years'])
+    prev = {e['year']: e for e in load_manifest().get('years', [])}
+    for y in range(2019, this_year + 1):
+        if y in built:
+            continue
+        jpath = os.path.join(DATA, 'wykazy-%d.json' % y)
+        if not os.path.exists(jpath):
+            continue
+        with open(jpath, encoding='utf-8') as f:
+            data = json.load(f)
+        bundle['data'][str(y)] = data
+        manifest['years'].append(prev.get(y) or {
+            'year': y, 'total': data['total'], 'registers': len(data['registers']),
+            'generated': data['generated'], 'source': data['source'],
+            'file': 'wykazy-%d.json' % y})
+    bundle['years'] = sorted(bundle['data'], key=int)
+    bundle['years'] = [int(y) for y in bundle['years']]
+    manifest['years'].sort(key=lambda e: e['year'])
+    bundle['default'] = manifest['default'] = bundle['years'][-1]
 
     bundle['generated'] = dt.datetime.now().astimezone().isoformat(timespec='seconds')
     manifest['generated'] = bundle['generated']

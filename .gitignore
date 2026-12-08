@@ -15,3 +15,4 @@ runs-daemon/
 .ursus-daemon.lock
 build-test.log
 daemon-task.xml
+aktualizacja-state.json
