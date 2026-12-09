@@ -22,8 +22,10 @@ Skrypt kończy się od razu, jeśli w tym tygodniu (od poniedziałku) był już 
 przebieg. W praktyce: aktualizacja w poniedziałek rano, a gdy komputer był
 wyłączony albo urząd nie odpowiadał, kolejne próby same nadrabiają tydzień.
 
-Zakres pobrania: bieżący i poprzedni rocznik; w pierwszym tygodniu miesiąca
-wszystkie roczniki od 2019 (urząd czasem poprawia stare pliki).
+Zakres pobrania: tylko bieżący rocznik. W styczniu i lutym także poprzedni,
+bo urząd dopisuje jeszcze końcówkę roku (a nowy rocznik może się jeszcze nie
+pojawić na stronie — wtedy jest pomijany bez błędu). Starsze roczniki są
+zamknięte; `python aktualizuj.py --all` pobierze je wszystkie na żądanie.
 
 ## Kontrola jakości (`kontrola.py`)
 

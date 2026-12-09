@@ -5,8 +5,9 @@ Cotygodniowa aktualizacja wykazów Ursus — bez agenta AI.
 
 Kolejno:
   1. git pull (lokalny klon = to, co jest na GitHubie, łącznie z szablonem),
-  2. build.py --strict: pobiera bieżący i poprzedni rocznik; w pierwszym
-     tygodniu miesiąca wszystkie roczniki od 2019 (urząd czasem poprawia stare),
+  2. build.py --strict: pobiera tylko bieżący rocznik; w styczniu i lutym
+     także poprzedni (urząd dopisuje wtedy jeszcze końcówkę roku). Starsze
+     roczniki są zamknięte i zostają z data/ (--all pobiera je wszystkie),
   3. kontrola jakości (kontrola.py), rejestr po rejestrze: zły rok w pliku,
      ucięty albo podmieniony plik, rozjechane kolumny, zdublowany rejestr,
      rejestr znikający ze strony. Podejrzany rejestr zostaje w poprzedniej
@@ -136,8 +137,13 @@ def main():
             last_ok = None
         if last_ok and dt.date.fromisoformat(last_ok[:10]) >= monday:
             return 0            # w tym tygodniu już zrobione
-    full = '--all' in sys.argv or today.day <= 7
-    years = '2019-%d' % today.year if full else '%d,%d' % (today.year - 1, today.year)
+    if '--all' in sys.argv:
+        year_list = list(range(2019, today.year + 1))
+    elif today.month <= 2:
+        year_list = [today.year - 1, today.year]
+    else:
+        year_list = [today.year]
+    years = ','.join(map(str, year_list))
     started = dt.datetime.now().isoformat(timespec='seconds')
     save_state(last_start=started, running=True)
     log('== start (roczniki: %s%s) ==' % (years, ', dry-run' if dry else ''))
@@ -159,18 +165,29 @@ def main():
 
     before = {e['year']: e['total'] for e in read_manifest().get('years', [])}
 
-    # 2. build
+    # 2. build — rocznik po roczniku (osobno, żeby brak nowego rocznika
+    #    w styczniu nie blokował domknięcia poprzedniego)
     env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
-    r = subprocess.run([sys.executable, 'build.py', '--years', years, '--strict'],
-                       cwd=ROOT, capture_output=True, text=True, env=env,
-                       encoding='utf-8', errors='replace')
-    out = (r.stdout or '') + (r.stderr or '')
-    with open(BUILD_LOG, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(out)
-    if r.returncode != 0:
+    out = ''
+    for y in year_list:
+        r = subprocess.run([sys.executable, 'build.py', '--years', str(y), '--strict'],
+                           cwd=ROOT, capture_output=True, text=True, env=env,
+                           encoding='utf-8', errors='replace')
+        out += (r.stdout or '') + (r.stderr or '')
+        if r.returncode == 0:
+            continue
+        new_year_missing = (y == today.year and today.month <= 2 and not os.path.exists(
+            os.path.join(ROOT, 'data', 'wykazy-%d.json' % y)))
+        if new_year_missing:
+            log('rocznika %d jeszcze nie ma na stronie urzędu — pomijam' % y)
+            continue
+        with open(BUILD_LOG, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(out)
         tail = [l for l in out.splitlines() if l.strip()][-1:] or ['?']
         git('checkout', '--', 'data', 'site', 'build.log', check=False)
-        return fail(1, 'build.py: %s' % tail[0].strip())
+        return fail(1, 'build.py (%d): %s' % (y, tail[0].strip()))
+    with open(BUILD_LOG, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(out)
 
     # 3a. kontrola rejestr po rejestrze (kwarantanna podejrzanych plików)
     warnings = []
