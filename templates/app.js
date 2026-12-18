@@ -275,18 +275,19 @@
     D.registers.forEach(function (reg) {
       var rows = rowsFor(reg.id, m);
       if (!rows.length) return;
-      html += renderRegisterPanel(reg, rows, m === 0 ? 'bez daty' : MONTHS[m - 1] + ' ' + D.year);
+      html += renderRegisterPanel(reg, rows, m === 0 ? 'bez daty' : MONTHS[m - 1] + ' ' + D.year, D.year);
     });
 
     elView.innerHTML = html;
   }
 
-  function renderRegisterPanel(reg, rows, periodLabel) {
-    var h = '<div class="panel" id="reg-' + reg.id + '"><div class="panel-head">' +
+  function renderRegisterPanel(reg, rows, periodLabel, year) {
+    year = year || D.year;
+    var h = '<div class="panel" id="reg-' + reg.id + '-' + year + '"><div class="panel-head">' +
       '<h2>' + esc(reg.name) + '</h2>' +
       '<span class="sub">' + esc(periodLabel) + '</span>' +
       '<span class="count">' + rows.length + '</span>' +
-      '<button class="btn" data-csv="' + reg.id + '" style="margin-left:8px">' +
+      '<button class="btn" data-csv="' + reg.id + '" data-year="' + year + '" style="margin-left:8px">' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
       '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>CSV</button>' +
       '</div><div class="panel-body"><div class="tbl-wrap"><table class="tbl"><thead><tr>' +
@@ -301,8 +302,8 @@
       var dateCell;
       if (!row.d) {
         dateCell = '<span class="muted">—</span>';
-      } else if (row.d.slice(0, 4) !== String(D.year)) {
-        dateCell = '<span class="warn" title="Data spoza roku ' + D.year +
+      } else if (row.d.slice(0, 4) !== String(year)) {
+        dateCell = '<span class="warn" title="Data spoza roku ' + year +
           ' — prawdopodobnie omyłka w pliku źródłowym">' + fmtDate(row.d) + '</span>';
       } else {
         dateCell = fmtDate(row.d);
@@ -338,16 +339,38 @@
     var nq = norm(q);
     var hits = [];
 
-    D.registers.forEach(function (reg) {
-      reg.rows.forEach(function (row) {
-        var hay = norm(reg.name + ' ' + Object.keys(row.c).map(function (k) { return row.c[k]; }).join(' '));
-        if (hay.indexOf(nq) !== -1) hits.push({ reg: reg, row: row });
+    // Przeszukuj WSZYSTKIE lata, nie tylko bieżący rocznik
+    YEARS.forEach(function (y) {
+      var yearData = BUNDLE.data[String(y)];
+      if (!yearData) return;
+      yearData.registers.forEach(function (reg) {
+        reg.rows.forEach(function (row) {
+          var hay = norm(reg.name + ' ' + Object.keys(row.c).map(function (k) { return row.c[k]; }).join(' '));
+          if (hay.indexOf(nq) !== -1) hits.push({ reg: reg, row: row, year: y });
+        });
       });
     });
 
-    var html = '<div class="month-title"><h2>Wyniki wyszukiwania</h2>' +
+    // Grupuj: rok -> rejestr -> wiersze
+    var byYear = {};
+    hits.forEach(function (h) {
+      if (!byYear[h.year]) byYear[h.year] = {};
+      (byYear[h.year][h.reg.id] = byYear[h.year][h.reg.id] || { reg: h.reg, rows: [] }).rows.push(h.row);
+    });
+
+    var yearCounts = {};
+    hits.forEach(function (h) { yearCounts[h.year] = (yearCounts[h.year] || 0) + 1; });
+
+    var yearSummary = YEARS.slice().reverse()
+      .filter(function (y) { return yearCounts[y]; })
+      .map(function (y) { return y + ' (' + yearCounts[y] + ')'; })
+      .join(' · ');
+
+    var html = '<div class="month-title"><h2>Wyniki wyszukiwania — wszystkie lata</h2>' +
       '<span class="n">„' + esc(q) + '” — ' + hits.length + ' ' +
-      plural(hits.length, 'pozycja', 'pozycje', 'pozycji') + '</span></div>';
+      plural(hits.length, 'pozycja', 'pozycje', 'pozycji') +
+      (yearSummary ? ' <span class="muted">· ' + esc(yearSummary) + '</span>' : '') +
+      '</span></div>';
 
     if (!hits.length) {
       html += '<div class="panel"><div class="empty"><b>Nic nie znaleziono</b>' +
@@ -356,14 +379,24 @@
       return;
     }
 
-    var grouped = {};
-    hits.forEach(function (h) {
-      (grouped[h.reg.id] = grouped[h.reg.id] || []).push(h.row);
-    });
+    // Renderuj wyniki pogrupowane wg roku (od najnowszego)
+    YEARS.slice().reverse().forEach(function (y) {
+      var yearGroup = byYear[y];
+      if (!yearGroup) return;
 
-    D.registers.forEach(function (reg) {
-      if (!grouped[reg.id]) return;
-      html += renderRegisterPanel(reg, grouped[reg.id], 'wyniki wyszukiwania');
+      var yearTotal = yearCounts[y];
+      html += '<div class="month-title" style="margin-top:28px">' +
+        '<h2>' + y + '</h2>' +
+        '<span class="n">' + yearTotal + ' ' +
+        plural(yearTotal, 'pozycja', 'pozycje', 'pozycji') + '</span></div>';
+
+      // Sortuj rejestry wg kolejności w danych roku
+      var yearData = BUNDLE.data[String(y)];
+      yearData.registers.forEach(function (reg) {
+        var g = yearGroup[reg.id];
+        if (!g) return;
+        html += renderRegisterPanel(reg, g.rows, 'wyniki wyszukiwania', y);
+      });
     });
 
     elView.innerHTML = html;
@@ -459,7 +492,7 @@
       state.q = '';
       elSearch.value = '';
       draw();
-      var target = document.getElementById('reg-' + cell.dataset.reg);
+      var target = document.getElementById('reg-' + cell.dataset.reg + '-' + state.year);
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
@@ -474,9 +507,24 @@
 
     var csvBtn = e.target.closest('[data-csv]');
     if (csvBtn) {
-      var reg = D.registers.filter(function (r) { return r.id === csvBtn.dataset.csv; })[0];
-      var rows = state.view === 'month' ? rowsFor(reg.id, state.month) : reg.rows;
-      downloadCsv(reg, rows);
+      var csvYear = parseInt(csvBtn.dataset.year, 10) || state.year;
+      var yearData = BUNDLE.data[String(csvYear)];
+      var reg = yearData.registers.filter(function (r) { return r.id === csvBtn.dataset.csv; })[0];
+      if (!reg) return;
+      var rows;
+      if (state.q.trim().length >= 2) {
+        // W trybie wyszukiwania eksportuj tylko wyniki z tego panelu
+        var nq = norm(state.q.trim());
+        rows = reg.rows.filter(function (row) {
+          var hay = norm(reg.name + ' ' + Object.keys(row.c).map(function (k) { return row.c[k]; }).join(' '));
+          return hay.indexOf(nq) !== -1;
+        });
+      } else if (state.view === 'month' && csvYear === state.year) {
+        rows = rowsFor(reg.id, state.month);
+      } else {
+        rows = reg.rows;
+      }
+      downloadCsv(reg, rows, csvYear);
     }
   });
 
@@ -502,12 +550,13 @@
 
   /* ----------------------------------------------------------------- csv -- */
 
-  function downloadCsv(reg, rows) {
-    var head = ['Lp.', 'Data'].concat(reg.cols.map(function (c) { return c.l; }));
+  function downloadCsv(reg, rows, year) {
+    year = year || D.year;
+    var head = ['Lp.', 'Rok', 'Data'].concat(reg.cols.map(function (c) { return c.l; }));
     var lines = [head.map(csvCell).join(';')];
 
     rows.forEach(function (row, i) {
-      var line = [i + 1, row.d ? fmtDate(row.d) : ''];
+      var line = [i + 1, year, row.d ? fmtDate(row.d) : ''];
       reg.cols.forEach(function (c) { line.push(row.c[c.k] || ''); });
       lines.push(line.map(csvCell).join(';'));
     });
@@ -515,8 +564,9 @@
     var blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'wykaz-' + reg.id + '-' + D.year +
-      (state.view === 'month' ? '-' + String(state.month).padStart(2, '0') : '') + '.csv';
+    a.download = 'wykaz-' + reg.id + '-' + year +
+      (state.view === 'month' && year === state.year ? '-' + String(state.month).padStart(2, '0') : '') +
+      (state.q.trim().length >= 2 ? '-szukaj' : '') + '.csv';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
